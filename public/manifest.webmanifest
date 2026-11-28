@@ -1,0 +1,12 @@
+{
+  "name": "Litera 2050",
+  "short_name": "Litera",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#1b2740",
+  "theme_color": "#1b2740",
+  "icons": [
+    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
+  ]
+}
