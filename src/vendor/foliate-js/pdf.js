@@ -126,7 +126,7 @@ export const makePDF = async file => {
         isEvalSupported: false,
     }).promise
 
-    const book = { rendition: { layout: 'pre-paginated' } }
+    const book = { rendition: { layout: 'pre-paginated', spread: globalThis.litSpread } } // Litera: 'none' = one page at a time
 
     const { metadata, info } = await pdf.getMetadata() ?? {}
     // TODO: for better results, parse `metadata.getRaw()`
@@ -176,5 +176,6 @@ export const makePDF = async file => {
     book.getTOCFragment = doc => doc.documentElement
     book.getCover = async () => renderPage(await pdf.getPage(1), true)
     book.destroy = () => pdf.destroy()
+    book.pdf = pdf // Litera: exposed so the reader can search text
     return book
 }

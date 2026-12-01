@@ -1,0 +1,4 @@
+Patch 14 - spines use the front-cover art (apply after patch 13)
+  src/components/Shelf.jsx
+  src/styles.css
+Then: npm run build

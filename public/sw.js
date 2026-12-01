@@ -1,5 +1,6 @@
 // Offline app shell: precache index + its assets on install, cache-first for everything same-origin.
-const CACHE = 'litera-v2'
+importScripts('./report-core.js')
+const CACHE = 'litera-v3'
 const scope = self.registration.scope
 self.addEventListener('install', e => {
   e.waitUntil((async () => {
@@ -25,4 +26,30 @@ self.addEventListener('fetch', e => {
       return n
     } catch { return r.mode === 'navigate' ? caches.match(scope) : Response.error() }
   })())
+})
+
+/* ---- weekly reading report: runs from Periodic Background Sync even when Litera is closed, no internet needed ---- */
+const idb = () => new Promise((res, rej) => { const q = indexedDB.open('keyval-store'); q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error) })
+const idbGet = async k => { const d = await idb(); return new Promise(r => { const t = d.transaction('keyval').objectStore('keyval').get(k); t.onsuccess = () => r(t.result); t.onerror = () => r(undefined) }) }
+const idbSet = async (k, v) => { const d = await idb(); return new Promise(r => { const t = d.transaction('keyval', 'readwrite'); t.objectStore('keyval').put(v, k); t.oncomplete = () => r() }) }
+const idbBooks = async () => { const d = await idb(); return new Promise(r => { const out = []; const q = d.transaction('keyval').objectStore('keyval').openCursor(IDBKeyRange.bound('book:', 'book:\uffff')); q.onsuccess = () => { const c = q.result; if (!c) return r(out); const { title, progress, finishedAt, lastOpened } = c.value; out.push({ title, progress, finishedAt, lastOpened }); c.continue() }; q.onerror = () => r(out) }) }
+async function weeklyReport(force) {
+  const remind = { on: false, day: 1, hour: 9, last: 0, ...(await idbGet('remind')) }
+  const now = Date.now()
+  if (!force && !self.LiteraReport.reportDue(remind, now)) return
+  if (!force) { // if the app window is open and visible it delivers the report itself
+    const cs = await self.clients.matchAll({ type: 'window' }); if (cs.some(c => c.visibilityState === 'visible')) return
+  }
+  const rep = self.LiteraReport.buildReport({ plans: (await idbGet('plans')) || [], monthGoals: (await idbGet('monthGoals')) || {}, stats: (await idbGet('stats')) || {}, books: await idbBooks() })
+  await self.registration.showNotification(rep.title, { body: rep.body, tag: 'litera-weekly', renotify: true, data: { url: scope } })
+  if (!force) await idbSet('remind', { ...remind, last: now })
+  const n = (await idbGet('notifs')) || []
+  n.unshift({ id: Math.random().toString(36).slice(2, 9), text: rep.title + '\n' + rep.lines.join('\n'), at: now, read: false })
+  await idbSet('notifs', n.slice(0, 40))
+}
+self.addEventListener('periodicsync', e => { if (e.tag === 'litera-weekly') e.waitUntil(weeklyReport(false)) })
+self.addEventListener('message', e => { if (e.data === 'litera-check-report') e.waitUntil(weeklyReport(false)) })
+self.addEventListener('notificationclick', e => {
+  e.notification.close()
+  e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(cs => cs[0] ? cs[0].focus() : self.clients.openWindow(scope)))
 })
