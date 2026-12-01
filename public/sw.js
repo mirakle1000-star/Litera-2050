@@ -1,6 +1,6 @@
 // Offline app shell: precache index + its assets on install, cache-first for everything same-origin.
 importScripts('./report-core.js')
-const CACHE = 'litera-v3'
+const CACHE = 'litera-v4'
 const scope = self.registration.scope
 self.addEventListener('install', e => {
   e.waitUntil((async () => {
@@ -18,7 +18,7 @@ self.addEventListener('fetch', e => {
   const r = e.request
   if (r.method !== 'GET' || !r.url.startsWith(self.location.origin)) return
   e.respondWith((async () => {
-    const hit = await caches.match(r, { ignoreSearch: true })
+    if (r.mode === 'navigate') {            // live page first, so a new deploy is picked up; cached copy only when offline       try { const n = await fetch(r); if (n.ok) caches.open(CACHE).then(c => c.put(scope, n.clone())); return n } catch { return (await caches.match(scope)) || Response.error() }     }     const hit = await caches.match(r, { ignoreSearch: true })
     if (hit) { fetch(r).then(n => n.ok && caches.open(CACHE).then(c => c.put(r, n))).catch(() => {}); return hit }
     try {
       const n = await fetch(r)
