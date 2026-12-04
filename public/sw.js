@@ -1,13 +1,29 @@
 // Offline app shell: precache index + its assets on install, cache-first for everything same-origin.
 importScripts('./report-core.js')
-const CACHE = 'litera-v4'
+const CACHE = 'litera-v6'
 const scope = self.registration.scope
+// Precache everything the app needs to start AND to open a book offline: the page, its scripts/styles, and the lazy chunks they reference.
+const EXTRA = ['pdfjs/pdf.worker.mjs', 'pdfjs/text_layer_builder.css', 'pdfjs/annotation_layer_builder.css', 'report-core.js', 'manifest.webmanifest']
+const SKIP = /kokoro|onnx|ort-wasm/i                       // the optional offline voice is downloaded on demand
 self.addEventListener('install', e => {
   e.waitUntil((async () => {
-    const c = await caches.open(CACHE)
-    const html = await (await fetch(scope, { cache: 'reload' })).text()
-    const urls = [...html.matchAll(/(?:src|href)="(\.?\/?[^"]+\.(?:js|css|svg|webmanifest))"/g)].map(m => new URL(m[1], scope).href)
-    await c.addAll([scope, ...urls, scope + 'pdfjs/pdf.worker.mjs'])
+    const c = await caches.open(CACHE), seen = new Set()
+    const grab = async (url, depth) => {
+      if (seen.has(url) || seen.size > 120 || SKIP.test(url) || !url.startsWith(scope)) return
+      seen.add(url)
+      try {
+        const r = await fetch(url, { cache: 'reload' }); if (!r.ok) return
+        if (!url.endsWith('/') && /text\/html/.test(r.headers.get('content-type') || '')) return      // a fallback page, not the file
+        await c.put(url, r.clone())
+        if (depth < 3 && /\.(js|mjs|css)$|\/$/.test(url)) {
+          const t = await r.text()
+          const refs = [...t.matchAll(/["'`(]([^"'`()\s]*?[\w.-]+\.(?:js|mjs|css|webp|png|svg|woff2?))(?=["'`)])/g)].flatMap(m => [url, scope].map(base => { try { return new URL(m[1], base).href } catch { return null } })).filter(Boolean)   // refs are relative to the file or to the page
+          await Promise.all(refs.map(u => grab(u, depth + 1)))
+        }
+      } catch {}
+    }
+    await grab(scope, 0)
+    await Promise.all(EXTRA.map(f => grab(new URL(f, scope).href, 3)))
     self.skipWaiting()
   })())
 })
@@ -18,7 +34,10 @@ self.addEventListener('fetch', e => {
   const r = e.request
   if (r.method !== 'GET' || !r.url.startsWith(self.location.origin)) return
   e.respondWith((async () => {
-    if (r.mode === 'navigate') {            // live page first, so a new deploy is picked up; cached copy only when offline       try { const n = await fetch(r); if (n.ok) caches.open(CACHE).then(c => c.put(scope, n.clone())); return n } catch { return (await caches.match(scope)) || Response.error() }     }     const hit = await caches.match(r, { ignoreSearch: true })
+    if (r.mode === 'navigate') {            // live page first, so a new deploy is picked up; cached copy only when offline
+      try { const n = await fetch(r); if (n.ok) caches.open(CACHE).then(c => c.put(scope, n.clone())); return n } catch { return (await caches.match(scope)) || (await caches.match(scope + 'index.html')) || Response.error() }
+    }
+    const hit = await caches.match(r, { ignoreSearch: true, ignoreVary: true })
     if (hit) { fetch(r).then(n => n.ok && caches.open(CACHE).then(c => c.put(r, n))).catch(() => {}); return hit }
     try {
       const n = await fetch(r)
